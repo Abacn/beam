@@ -301,7 +301,9 @@ public class JmsIOCheckpointPrismIT {
               + probe.ackStacks,
           probe.ackStacks.stream()
               .anyMatch(
-                  s -> s.startsWith("msg-1:") && s.contains("FinalizeBundleHandler.finalizeBundle")));
+                  s ->
+                      s.startsWith("msg-1:")
+                          && s.contains("FinalizeBundleHandler.finalizeBundle")));
       assertTrue(
           "Expected JmsCheckpointMark log showing earlier unfinalized checkpoint caught up",
           probe.logHandler.messages.stream()
@@ -405,7 +407,8 @@ public class JmsIOCheckpointPrismIT {
     PipelineResult result = p.run();
     try {
       assertTrue(probe.msg1InProcess.await(30, TimeUnit.SECONDS));
-      assertThrows(RuntimeException.class, () -> result.waitUntilFinish(Duration.standardSeconds(15)));
+      assertThrows(
+          RuntimeException.class, () -> result.waitUntilFinish(Duration.standardSeconds(15)));
     } finally {
       cancelQuietly(result);
     }
@@ -587,7 +590,8 @@ public class JmsIOCheckpointPrismIT {
         Enumeration<?> en = browser.getEnumeration();
         while (en.hasMoreElements()) {
           Object obj = en.nextElement();
-          result.add(obj instanceof TextMessage ? ((TextMessage) obj).getText() : String.valueOf(obj));
+          result.add(
+              obj instanceof TextMessage ? ((TextMessage) obj).getText() : String.valueOf(obj));
         }
       }
     }
@@ -1174,6 +1178,7 @@ public class JmsIOCheckpointPrismIT {
     final List<String> events = new CopyOnWriteArrayList<>();
     final List<String> ackStacks = new CopyOnWriteArrayList<>();
     final LogCaptureHandler logHandler = new LogCaptureHandler();
+
     @SuppressWarnings("UnusedVariable")
     volatile @Nullable Logger pinnedLogger;
   }
