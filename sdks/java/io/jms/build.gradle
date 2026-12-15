@@ -51,4 +51,7 @@ dependencies {
   testImplementation project(path: ":sdks:java:testing:test-utils")
   testRuntimeOnly library.java.slf4j_jdk14
   testRuntimeOnly project(path: ":runners:direct-java", configuration: "shadow")
+  if (System.getProperty('integrationTestRunner', '').equalsIgnoreCase('prism')) {
+    testRuntimeOnly project(":runners:prism:java")
+  }
 }
