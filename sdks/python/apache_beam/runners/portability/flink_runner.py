@@ -25,6 +25,7 @@ import re
 import urllib
 
 from apache_beam.options import pipeline_options
+from apache_beam.runners.portability import flink_dataproc_job_server
 from apache_beam.runners.portability import flink_uber_jar_job_server
 from apache_beam.runners.portability import job_server
 from apache_beam.runners.portability import portable_runner
@@ -54,6 +55,12 @@ class FlinkRunner(portable_runner.PortableRunner):
     flink_options = options.view_as(pipeline_options.FlinkRunnerOptions)
     flink_master = self.add_http_scheme(flink_options.flink_master)
     flink_options.flink_master = flink_master
+    if flink_master.startswith(flink_dataproc_job_server.DATAPROC_SCHEME):
+      # Inside Dataproc's FlinkJob execution, [auto] connects to the cluster's
+      # active Flink execution environment.
+      flink_options.flink_master = '[auto]'
+      return flink_dataproc_job_server.FlinkDataprocJobServer(
+          flink_master, options)
     if (flink_options.flink_submit_uber_jar and
         flink_master not in MAGIC_HOST_NAMES):
       # This has to be changed [auto], otherwise we will attempt to submit a
@@ -66,18 +73,21 @@ class FlinkRunner(portable_runner.PortableRunner):
       return job_server.StopOnExitJobServer(FlinkJarJobServer(options))
 
   def create_job_service_handle(self, job_service, options):
+    retain_unknown = (
+        options.view_as(
+            pipeline_options.FlinkRunnerOptions).flink_submit_uber_jar or
+        isinstance(
+            job_service, flink_dataproc_job_server.FlinkDataprocJobServer))
     return portable_runner.JobServiceHandle(
-        job_service,
-        options,
-        retain_unknown_options=options.view_as(
-            pipeline_options.FlinkRunnerOptions).flink_submit_uber_jar)
+        job_service, options, retain_unknown_options=retain_unknown)
 
   @staticmethod
   def add_http_scheme(flink_master):
     """Adds a http protocol scheme if none provided."""
     flink_master = flink_master.strip()
-    if not flink_master in MAGIC_HOST_NAMES and \
-          not re.search('^http[s]?://', flink_master):
+    if (flink_master not in MAGIC_HOST_NAMES and
+        not flink_master.startswith(flink_dataproc_job_server.DATAPROC_SCHEME)
+        and not re.search('^http[s]?://', flink_master)):
       _LOGGER.info(
           'Adding HTTP protocol scheme to flink_master parameter: '
           'http://%s',

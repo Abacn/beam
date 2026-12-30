@@ -21,10 +21,15 @@ import static org.apache.beam.runners.fnexecution.translation.PipelineTranslator
 import static org.apache.beam.sdk.util.construction.resources.PipelineResources.detectClassPathResourcesToStage;
 
 import com.google.common.base.Preconditions;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.WritableByteChannel;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.beam.model.jobmanagement.v1.ArtifactApi;
+import org.apache.beam.model.jobmanagement.v1.JobApi;
 import org.apache.beam.model.pipeline.v1.RunnerApi;
 import org.apache.beam.model.pipeline.v1.RunnerApi.Pipeline;
 import org.apache.beam.runners.core.metrics.MetricsPusher;
@@ -33,13 +38,16 @@ import org.apache.beam.runners.jobsubmission.PortablePipelineJarUtils;
 import org.apache.beam.runners.jobsubmission.PortablePipelineResult;
 import org.apache.beam.runners.jobsubmission.PortablePipelineRunner;
 import org.apache.beam.sdk.io.FileSystems;
+import org.apache.beam.sdk.io.fs.ResourceId;
 import org.apache.beam.sdk.metrics.MetricsEnvironment;
 import org.apache.beam.sdk.metrics.MetricsOptions;
 import org.apache.beam.sdk.options.PipelineOptions;
 import org.apache.beam.sdk.options.PipelineOptionsFactory;
 import org.apache.beam.sdk.options.SdkHarnessOptions;
+import org.apache.beam.sdk.util.MimeTypes;
 import org.apache.beam.sdk.util.construction.PipelineOptionsTranslation;
 import org.apache.beam.vendor.grpc.v1p69p0.com.google.protobuf.Struct;
+import org.apache.beam.vendor.grpc.v1p69p0.com.google.protobuf.util.JsonFormat;
 import org.apache.flink.api.common.JobExecutionResult;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.kohsuke.args4j.CmdLineException;
@@ -167,6 +175,7 @@ public class FlinkPipelineRunner implements PortablePipelineRunner {
 
     FlinkPipelineOptions flinkOptions =
         PipelineOptionsTranslation.fromProto(originalOptions).as(FlinkPipelineOptions.class);
+    FileSystems.setDefaultPipelineOptions(flinkOptions);
     String invocationId =
         String.format("%s_%s", flinkOptions.getJobName(), UUID.randomUUID().toString());
 
@@ -182,12 +191,31 @@ public class FlinkPipelineRunner implements PortablePipelineRunner {
             flinkOptions.getJobName(),
             retrievalToken,
             PipelineOptionsTranslation.toProto(flinkOptions));
+    PortablePipelineResult result;
     try {
-      runner.run(pipeline, jobInfo);
+      result = runner.run(pipeline, jobInfo);
     } catch (Exception e) {
       throw new RuntimeException(String.format("Job %s failed.", invocationId), e);
     }
+    if (configuration.metricsOutputPath != null) {
+      writeMetricsToFile(configuration.metricsOutputPath, result);
+    }
     LOG.info("Job {} finished successfully.", invocationId);
+  }
+
+  static void writeMetricsToFile(String metricsOutputPath, PortablePipelineResult result)
+      throws IOException {
+    JobApi.GetJobMetricsResponse response =
+        JobApi.GetJobMetricsResponse.newBuilder().setMetrics(result.portableMetrics()).build();
+    String json = JsonFormat.printer().print(response);
+    ResourceId resourceId = FileSystems.matchNewResource(metricsOutputPath, false);
+    ByteBuffer buffer = ByteBuffer.wrap(json.getBytes(StandardCharsets.UTF_8));
+    try (WritableByteChannel channel = FileSystems.create(resourceId, MimeTypes.TEXT)) {
+      while (buffer.hasRemaining()) {
+        channel.write(buffer);
+      }
+    }
+    LOG.info("Wrote job metrics to {}", metricsOutputPath);
   }
 
   private static class FlinkPipelineRunnerConfiguration {
@@ -205,6 +233,13 @@ public class FlinkPipelineRunner implements PortablePipelineRunner {
             "The job to run. This must correspond to a subdirectory of the jar's BEAM-PIPELINE "
                 + "directory. *Only needs to be specified if the jar contains multiple pipelines.*")
     private String baseJobName = null;
+
+    @Option(
+        name = "--metrics-output-path",
+        usage =
+            "Optional file path (local or Beam FileSystem URI such as gs://...) where final "
+                + "portable job metrics will be written as a JSON-encoded GetJobMetricsResponse.")
+    private String metricsOutputPath = null;
   }
 
   private static FlinkPipelineRunnerConfiguration parseArgs(String[] args) {

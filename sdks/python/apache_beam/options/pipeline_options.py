@@ -2313,7 +2313,8 @@ class FlinkRunnerOptions(PipelineOptions):
     parser.add_argument(
         '--flink_master',
         default='[auto]',
-        help='Flink master address (http://host:port)'
+        help='Flink master address (http://host:port, dataproc://<cluster>, '
+        'or dataproc://projects/<project>/regions/<region>/clusters/<cluster>).'
         ' Use "[local]" to start a local cluster'
         ' for the execution. Use "[auto]" if you'
         ' plan to either execute locally or let the'

@@ -22,6 +22,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import org.apache.beam.runners.core.metrics.MetricsContainerStepMap;
 import org.apache.beam.runners.flink.metrics.FlinkMetricContainer;
+import org.apache.beam.runners.flink.metrics.MetricsAccumulator;
 import org.apache.beam.sdk.PipelineResult;
 import org.apache.beam.sdk.metrics.MetricResults;
 import org.apache.flink.api.common.JobStatus;
@@ -80,11 +81,9 @@ public class FlinkDetachedRunnerResult implements PipelineResult {
 
   private MetricsContainerStepMap getMetricsContainerStepMap() {
     try {
-      return (MetricsContainerStepMap)
-          jobClient
-              .getAccumulators()
-              .get()
-              .getOrDefault(FlinkMetricContainer.ACCUMULATOR_NAME, new MetricsContainerStepMap());
+      Object raw = jobClient.getAccumulators().get().get(FlinkMetricContainer.ACCUMULATOR_NAME);
+      MetricsContainerStepMap metrics = MetricsAccumulator.toMetricsContainerStepMap(raw);
+      return metrics != null ? metrics : new MetricsContainerStepMap();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       LOG.warn("Fail to get flink job accumulators", e);

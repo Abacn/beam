@@ -18,9 +18,12 @@
 package org.apache.beam.runners.flink;
 
 import java.io.IOException;
+import java.util.Collections;
 import java.util.Map;
 import org.apache.beam.model.jobmanagement.v1.JobApi;
 import org.apache.beam.model.pipeline.v1.MetricsApi;
+import org.apache.beam.runners.core.metrics.MetricsContainerStepMap;
+import org.apache.beam.runners.flink.metrics.MetricsAccumulator;
 import org.apache.beam.runners.jobsubmission.PortablePipelineResult;
 import org.apache.beam.sdk.metrics.MetricResults;
 import org.joda.time.Duration;
@@ -38,8 +41,15 @@ public class FlinkPortableRunnerResult extends FlinkRunnerResult implements Port
 
   @Override
   public JobApi.MetricResults portableMetrics() throws UnsupportedOperationException {
-    Iterable<MetricsApi.MonitoringInfo> monitoringInfos =
-        this.getMetricsContainerStepMap().getMonitoringInfos();
+    Object raw = getRawMetricsAccumulator();
+    Iterable<MetricsApi.MonitoringInfo> monitoringInfos;
+    if (raw instanceof String) {
+      monitoringInfos =
+          MetricsAccumulator.parseMetricsResponse((String) raw).getMetrics().getAttemptedList();
+    } else {
+      MetricsContainerStepMap stepMap = this.getMetricsContainerStepMap();
+      monitoringInfos = stepMap != null ? stepMap.getMonitoringInfos() : Collections.emptyList();
+    }
 
     return JobApi.MetricResults.newBuilder()
         .addAllCommitted(monitoringInfos)

@@ -50,7 +50,7 @@ public class FlinkMetricContainer extends FlinkMetricContainerBase {
    * which accumulators cause at runtime.
    */
   public void registerMetricsForPipelineResult() {
-    Accumulator<MetricsContainerStepMap, MetricsContainerStepMap> metricsAccumulator =
+    Accumulator<MetricsContainerStepMap, String> metricsAccumulator =
         runtimeContext.getAccumulator(ACCUMULATOR_NAME);
     if (metricsAccumulator == null) {
       metricsAccumulator = new MetricsAccumulator();

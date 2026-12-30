@@ -23,8 +23,10 @@ import static org.apache.beam.runners.flink.metrics.FlinkMetricContainer.ACCUMUL
 import java.util.Collections;
 import java.util.Map;
 import org.apache.beam.runners.core.metrics.MetricsContainerStepMap;
+import org.apache.beam.runners.flink.metrics.MetricsAccumulator;
 import org.apache.beam.sdk.PipelineResult;
 import org.apache.beam.sdk.metrics.MetricResults;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.joda.time.Duration;
 
 /**
@@ -39,6 +41,8 @@ public class FlinkRunnerResult implements PipelineResult {
   private final Map<String, Object> accumulators;
 
   private final long runtime;
+
+  private volatile @Nullable MetricsContainerStepMap cachedMetricsContainerStepMap;
 
   FlinkRunnerResult(Map<String, Object> accumulators, long runtime) {
     this.accumulators =
@@ -85,7 +89,20 @@ public class FlinkRunnerResult implements PipelineResult {
     return asAttemptedOnlyMetricResults(getMetricsContainerStepMap());
   }
 
+  @Nullable Object getRawMetricsAccumulator() {
+    return accumulators.get(ACCUMULATOR_NAME);
+  }
+
   MetricsContainerStepMap getMetricsContainerStepMap() {
-    return (MetricsContainerStepMap) accumulators.get(ACCUMULATOR_NAME);
+    MetricsContainerStepMap cached = cachedMetricsContainerStepMap;
+    if (cached != null) {
+      return cached;
+    }
+    MetricsContainerStepMap decoded =
+        MetricsAccumulator.toMetricsContainerStepMap(getRawMetricsAccumulator());
+    if (decoded != null) {
+      cachedMetricsContainerStepMap = decoded;
+    }
+    return decoded;
   }
 }

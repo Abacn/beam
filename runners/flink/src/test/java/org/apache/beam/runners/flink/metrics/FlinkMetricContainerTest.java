@@ -20,6 +20,7 @@ package org.apache.beam.runners.flink.metrics;
 import static org.apache.beam.runners.flink.metrics.FlinkMetricContainer.getFlinkMetricNameString;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.junit.Assert.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -29,6 +30,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.google.common.collect.ImmutableList;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamClass;
+import java.io.Serializable;
 import org.apache.beam.model.pipeline.v1.MetricsApi.MonitoringInfo;
 import org.apache.beam.runners.core.metrics.CounterCell;
 import org.apache.beam.runners.core.metrics.DistributionCell;
@@ -46,7 +54,11 @@ import org.apache.beam.sdk.metrics.Gauge;
 import org.apache.beam.sdk.metrics.GaugeResult;
 import org.apache.beam.sdk.metrics.MetricKey;
 import org.apache.beam.sdk.metrics.MetricName;
+import org.apache.beam.sdk.metrics.MetricQueryResults;
+import org.apache.beam.sdk.metrics.MetricResults;
 import org.apache.beam.sdk.metrics.MetricsContainer;
+import org.apache.beam.sdk.metrics.MetricsFilter;
+import org.apache.beam.sdk.util.HistogramData;
 import org.apache.flink.api.common.functions.RuntimeContext;
 import org.apache.flink.metrics.SimpleCounter;
 import org.apache.flink.metrics.groups.OperatorMetricGroup;
@@ -67,8 +79,7 @@ public class FlinkMetricContainerTest {
   @Before
   public void beforeTest() {
     MockitoAnnotations.initMocks(this);
-    when(runtimeContext.<MetricsContainerStepMap, MetricsContainerStepMap>getAccumulator(
-            anyString()))
+    when(runtimeContext.<MetricsContainerStepMap, String>getAccumulator(anyString()))
         .thenReturn(new MetricsAccumulator());
     when(runtimeContext.getMetricGroup()).thenReturn(metricGroup);
     container = new FlinkMetricContainer(runtimeContext);
@@ -270,5 +281,63 @@ public class FlinkMetricContainerTest {
     assertThat(flinkGauge.getValue().getCount(), is(4L));
     assertThat(flinkGauge.getValue().getSum(), is(20L));
     assertThat(flinkGauge.getValue().getMean(), is(5.0));
+  }
+
+  @Test
+  public void testMetricsAccumulatorResultDeserializesWithPlatformClassLoader() throws Exception {
+    MetricsContainerStepMap stepMap1 = new MetricsContainerStepMap();
+    MetricsContainerImpl c1 = stepMap1.getContainer("step1");
+    c1.getCounter(MetricName.named("ns", "cnt")).inc(3L);
+    c1.getDistribution(MetricName.named("ns", "dist")).update(10L);
+    c1.getGauge(MetricName.named("ns", "gauge")).set(42L);
+    c1.getStringSet(MetricName.named("ns", "sset")).add("a", "b");
+    c1.getBoundedTrie(MetricName.named("ns", "trie")).add(ImmutableList.of("x", "y"));
+    c1.getHistogram(MetricName.named("ns", "hist"), HistogramData.LinearBuckets.of(0.0, 10.0, 5))
+        .update(15.0);
+
+    MetricsContainerStepMap stepMap2 = new MetricsContainerStepMap();
+    stepMap2.getContainer("step1").getCounter(MetricName.named("ns", "cnt")).inc(7L);
+
+    MetricsAccumulator acc1 = new MetricsAccumulator();
+    acc1.add(stepMap1);
+    MetricsAccumulator acc2 = new MetricsAccumulator();
+    acc2.add(stepMap2);
+    acc1.merge(acc2);
+
+    Serializable localValue = acc1.getLocalValue();
+    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+    try (ObjectOutputStream oos = new ObjectOutputStream(baos)) {
+      oos.writeObject(localValue);
+    }
+
+    // Verify Flink Application Mode CLI (without Beam classes on its classloader) can deserialize
+    // the accumulator result without ClassNotFoundException.
+    Object deserialized;
+    try (ObjectInputStream ois =
+        new ObjectInputStream(new ByteArrayInputStream(baos.toByteArray())) {
+          @Override
+          protected Class<?> resolveClass(ObjectStreamClass desc)
+              throws IOException, ClassNotFoundException {
+            return Class.forName(desc.getName(), false, ClassLoader.getPlatformClassLoader());
+          }
+        }) {
+      deserialized = ois.readObject();
+    }
+
+    MetricsContainerStepMap restored = MetricsAccumulator.toMetricsContainerStepMap(deserialized);
+    assertNotNull(restored);
+    MetricResults metricResults = MetricsContainerStepMap.asAttemptedOnlyMetricResults(restored);
+    MetricQueryResults query = metricResults.queryMetrics(MetricsFilter.builder().build());
+
+    assertThat(query.getCounters().iterator().next().getAttempted(), is(10L));
+    assertThat(query.getCounters().iterator().next().getName(), is(MetricName.named("ns", "cnt")));
+    assertThat(
+        query.getDistributions().iterator().next().getAttempted(),
+        is(DistributionResult.create(10L, 1L, 10L, 10L)));
+    assertThat(query.getGauges().iterator().next().getAttempted().getValue(), is(42L));
+    assertThat(
+        query.getStringSets().iterator().next().getAttempted().getStringSet(),
+        containsInAnyOrder("a", "b"));
+    assertThat(query.getBoundedTries().iterator().next().getAttempted().getResult().size(), is(1));
   }
 }

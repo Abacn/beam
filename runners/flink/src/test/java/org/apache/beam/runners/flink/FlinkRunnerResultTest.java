@@ -29,7 +29,12 @@ import static org.mockito.Mockito.when;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.concurrent.CompletableFuture;
+import org.apache.beam.runners.core.metrics.MetricsContainerStepMap;
+import org.apache.beam.runners.flink.metrics.FlinkMetricContainer;
+import org.apache.beam.runners.flink.metrics.MetricsAccumulator;
 import org.apache.beam.sdk.PipelineResult;
+import org.apache.beam.sdk.metrics.MetricName;
+import org.apache.beam.sdk.metrics.MetricsFilter;
 import org.apache.flink.api.common.JobStatus;
 import org.apache.flink.core.execution.JobClient;
 import org.apache.flink.core.execution.SavepointFormatType;
@@ -138,5 +143,45 @@ public class FlinkRunnerResultTest {
     retryDrainFuture.complete("savepoint");
     assertThat(result.getState(), is(PipelineResult.State.DRAINED));
     verify(jobClient, times(2)).stopWithSavepoint(true, null, SavepointFormatType.DEFAULT);
+  }
+
+  @Test
+  public void testMetricsDecodedFromJsonAccumulator() {
+    MetricsContainerStepMap stepMap = new MetricsContainerStepMap();
+    stepMap.getContainer("stepA").getCounter(MetricName.named("ns", "c")).inc(17L);
+    MetricsAccumulator accumulator = new MetricsAccumulator();
+    accumulator.add(stepMap);
+
+    FlinkRunnerResult result =
+        new FlinkRunnerResult(
+            Collections.singletonMap(
+                FlinkMetricContainer.ACCUMULATOR_NAME, accumulator.getLocalValue()),
+            50L);
+    assertThat(
+        result
+            .metrics()
+            .queryMetrics(MetricsFilter.builder().build())
+            .getCounters()
+            .iterator()
+            .next()
+            .getAttempted(),
+        is(17L));
+
+    JobClient jobClient = mock(JobClient.class);
+    when(jobClient.getAccumulators())
+        .thenReturn(
+            CompletableFuture.completedFuture(
+                Collections.singletonMap(
+                    FlinkMetricContainer.ACCUMULATOR_NAME, accumulator.getLocalValue())));
+    FlinkDetachedRunnerResult detachedResult = new FlinkDetachedRunnerResult(jobClient, 1);
+    assertThat(
+        detachedResult
+            .metrics()
+            .queryMetrics(MetricsFilter.builder().build())
+            .getCounters()
+            .iterator()
+            .next()
+            .getAttempted(),
+        is(17L));
   }
 }
